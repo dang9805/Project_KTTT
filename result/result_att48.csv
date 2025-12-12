@@ -1,0 +1,2 @@
+algorithm,data_file_name,initial_global_optimal_solution,final_global_optimal_solution,initial_global_optimal_distance,final_global_optimal_distance,executing_time
+Genetic algorithm,data/att48.txt,26-2-36-18-31-30-47-33-17-6-37-27-46-32-29-4-43-40-39-34-10-24-14-3-11-7-44-19-15-13-22-16-5-23-21-12-20-1-45-42-9-28-25-41-35-8-38-48,43-27-19-7-44-36-18-46-20-33-15-40-12-11-47-23-13-21-32-39-24-10-35-45-4-26-42-2-29-5-48-25-14-34-22-16-41-3-8-1-9-38-31-28-30-6-37-17,37906.00,12407.00,1.8445
