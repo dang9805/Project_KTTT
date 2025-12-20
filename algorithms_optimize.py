@@ -3,6 +3,8 @@ from scipy.signal import find_peaks
 from scipy.linalg import pinv
 import matplotlib.pyplot as plt
 
+from JCAS_libs_2 import *
+
 # ==================== PHẦN 2: CÁC THUẬT TOÁN TỐI ƯU ====================
 
 def IGSS_Q(a_1, a_2, L_max, epsilon_0, c, w):
@@ -55,14 +57,7 @@ def IGSS_Q(a_1, a_2, L_max, epsilon_0, c, w):
 
 
 def BF_quantize(w, b):
-    """
-    BF quantization
-    Input: 
-        w: BF vector
-        b: số bits quantization
-    Output:
-        w_hat_1, w_hat_2, c_1_hat, c_2_hat
-    """
+    """BF quantization"""
     M = len(w)
     delta = 2 * np.pi * 2**(-b)
     
@@ -98,7 +93,7 @@ def two_step_ILS(iter_nr, alpha, V_pattern, W0, PM, PdM):
         
         K = np.where(np.abs(PM[alpha] - PdM[alpha]) > 1e-3)[0]
         
-        print(f"Iteration {i+1}, Total difference is {np.sum(np.abs(PM[alpha] - PdM[alpha]))}")
+        # print(f"Iteration {i+1}, Total difference is {np.sum(np.abs(PM[alpha] - PdM[alpha]))}")
         
         if len(K) == 0:
             break
@@ -189,9 +184,9 @@ def opt_phi_H(rho, H, w_c, w_s):
     
     return phi_opt
 
-# ------------------GA-----------------------
+# ------------------ RCGA (Real-Coded GA) -----------------------
 
-class GeneticAlgorithm:
+class RC_GeneticAlgorithm:
     def __init__(self, M, pop_size=100, mutation_rate=0.1, n_generations=500, fitness_func=None):
         self.M = M
         self.pop_size = pop_size
@@ -201,24 +196,15 @@ class GeneticAlgorithm:
         self.population = []
         
     def initialize_population(self, W0=None):
-        # Mỗi cá thể có 2*M gen (M thực + M ảo)
         self.population = np.random.uniform(-1, 1, (self.pop_size, 2 * self.M))
-        
-        # Chiến thuật Hybrid: Đưa W0 (Capon) vào quần thể nếu có
         if W0 is not None:
-            # Chuyển W0 phức thành vector thực
             W0_encoded = np.concatenate([np.real(W0).flatten(), np.imag(W0).flatten()])
-            
-            # Cá thể đầu tiên là W0 chuẩn
             self.population[0] = W0_encoded
-            
-            # 20 cá thể tiếp theo là W0 + nhiễu nhẹ (để khám phá quanh W0)
             for i in range(1, 21):
                 noise = np.random.normal(0, 0.1, 2 * self.M)
                 self.population[i] = W0_encoded + noise
 
     def decode(self, chromosome):
-        """Chuyển vector thực 2M thành vector phức M"""
         w_real = chromosome[:self.M]
         w_imag = chromosome[self.M:]
         return (w_real + 1j * w_imag).reshape(self.M, 1)
@@ -228,34 +214,23 @@ class GeneticAlgorithm:
         errors = []
         for ind in self.population:
             W = self.decode(ind)
-            
-            # Tính Pattern thực tế
             P_actual = np.abs(W.conj().T @ Aq).flatten()
-            
-            # Tính lỗi tại các điểm alpha (giống ILS)
-            # Dùng L2 Norm (Euclidean distance) cho sai số
             error = np.linalg.norm(P_actual[alpha_idx] - PdM[alpha_idx])
-            
             errors.append(error)
-            # Fitness càng cao khi lỗi càng thấp
             scores.append(1.0 / (error + 1e-9))
-            
         return np.array(scores), np.array(errors)
 
     def select_parents(self, fitness_scores):
-        """Roulette Wheel Selection"""
         probs = fitness_scores / np.sum(fitness_scores)
         indices = np.random.choice(self.pop_size, size=2, p=probs)
         return self.population[indices[0]], self.population[indices[1]]
 
     def crossover(self, p1, p2):
-        """Arithmetic Crossover"""
         beta = np.random.rand()
         child = beta * p1 + (1 - beta) * p2
         return child
 
     def mutation(self, child):
-        """Gaussian Mutation"""
         if np.random.rand() < self.mutation_rate:
             noise = np.random.normal(0, 0.1, size=child.shape)
             child += noise
@@ -263,27 +238,143 @@ class GeneticAlgorithm:
 
     def run(self, Aq, PdM, alpha_idx, initial_W0=None):
         self.initialize_population(initial_W0)
+        best_W = None
+        best_error = float('inf')
         
+        for gen in range(self.n_generations):
+            scores, errors = self.calculate_fitness(Aq, PdM, alpha_idx)
+            min_err_idx = np.argmin(errors)
+            if errors[min_err_idx] < best_error:
+                best_error = errors[min_err_idx]
+                best_W = self.decode(self.population[min_err_idx])
+            
+            # if gen % 50 == 0:
+            #     print(f"RCGA Gen {gen}: Best Error = {best_error:.5f}")
+            
+            new_pop = []
+            new_pop.append(self.population[min_err_idx])
+            while len(new_pop) < self.pop_size:
+                p1, p2 = self.select_parents(scores)
+                child = self.crossover(p1, p2)
+                child = self.mutation(child)
+                new_pop.append(child)
+            self.population = np.array(new_pop)
+        return best_W
+
+# ------------------ Standard GA (Discrete Complex: Amplitude + Phase) -----------------------
+
+class Standard_GeneticAlgorithm:
+    def __init__(self, M, n_bits_phase=5, n_bits_amp=3, pop_size=100, mutation_rate=0.1, n_generations=500):
+        """
+        GA chuẩn (Rời rạc) hỗ trợ cả Pha và Biên độ
+        n_bits_phase: Số bit pha (ví dụ 5 bit = 32 mức)
+        n_bits_amp: Số bit biên độ (ví dụ 3 bit = 8 mức)
+        """
+        self.M = M
+        self.pop_size = pop_size
+        self.mutation_rate = mutation_rate
+        self.n_generations = n_generations
+        
+        # 1. Tạo Codebook Pha (0 đến 2pi)
+        n_levels_phase = 2**n_bits_phase
+        phases = np.linspace(0, 2*np.pi, n_levels_phase, endpoint=False)
+        
+        # 2. Tạo Codebook Biên độ (0.1 đến 1.0)
+        # Lưu ý: Không để 0 để tránh tắt hẳn anten
+        n_levels_amp = 2**n_bits_amp
+        amps = np.linspace(0.1, 1.0, n_levels_amp)
+        
+        # 3. Kết hợp thành Codebook Phức (Complex Codebook)
+        # Tổng số mức = n_levels_phase * n_levels_amp
+        self.codebook = []
+        for a in amps:
+            for p in phases:
+                self.codebook.append(a * np.exp(1j * p))
+        
+        self.codebook = np.array(self.codebook)
+        self.n_levels = len(self.codebook) # Kích thước không gian tìm kiếm mỗi gen
+        self.population = []
+
+    def initialize_population(self, W0=None):
+        # Khởi tạo ngẫu nhiên
+        self.population = np.random.randint(0, self.n_levels, (self.pop_size, self.M))
+        
+        # Hybrid Initialization: Ánh xạ W0 sang Codebook phức
+        if W0 is not None:
+            # Flatten W0
+            w0_flat = W0.flatten()
+            w0_indices = np.zeros(self.M, dtype=int)
+            
+            # Tìm index trong codebook gần với giá trị W0 nhất (Euclidean distance)
+            # Cách này bảo toàn cả hướng và biên độ tốt nhất có thể
+            for i in range(self.M):
+                distances = np.abs(self.codebook - w0_flat[i])
+                w0_indices[i] = np.argmin(distances)
+            
+            # Gán cho 30% dân số đầu
+            n_hybrid = int(self.pop_size * 0.3)
+            for i in range(n_hybrid):
+                if i == 0:
+                    self.population[i] = w0_indices
+                else:
+                    # Biến dị nhẹ: Thay đổi ngẫu nhiên 1 gen
+                    mutated = w0_indices.copy()
+                    idx_mut = np.random.randint(0, self.M)
+                    # Chọn một index ngẫu nhiên khác trong codebook
+                    mutated[idx_mut] = np.random.randint(0, self.n_levels)
+                    self.population[i] = mutated
+
+    def decode(self, chromosome):
+        """Chuyển index thành vector trọng số phức từ Codebook"""
+        w = self.codebook[chromosome]
+        return w.reshape(self.M, 1)
+
+    def calculate_fitness(self, Aq, PdM, alpha_idx):
+        scores = []
+        errors = []
+        for ind in self.population:
+            W = self.decode(ind)
+            P_actual = np.abs(W.conj().T @ Aq).flatten()
+            error = np.linalg.norm(P_actual[alpha_idx] - PdM[alpha_idx])
+            errors.append(error)
+            scores.append(1.0 / (error + 1e-9))
+        return np.array(scores), np.array(errors)
+
+    def select_parents(self, fitness_scores):
+        probs = fitness_scores / np.sum(fitness_scores)
+        indices = np.random.choice(self.pop_size, size=2, p=probs)
+        return self.population[indices[0]], self.population[indices[1]]
+
+    def crossover(self, p1, p2):
+        mask = np.random.rand(self.M) > 0.5
+        child = np.where(mask, p1, p2)
+        return child
+
+    def mutation(self, child):
+        for i in range(self.M):
+            if np.random.rand() < self.mutation_rate:
+                child[i] = np.random.randint(0, self.n_levels)
+        return child
+
+    def run(self, Aq, PdM, alpha_idx, initial_W0=None):
+        self.initialize_population(initial_W0)
         best_W = None
         best_error = float('inf')
         
         for gen in range(self.n_generations):
             scores, errors = self.calculate_fitness(Aq, PdM, alpha_idx)
             
-            # Lưu lại cá thể tốt nhất
             min_err_idx = np.argmin(errors)
             if errors[min_err_idx] < best_error:
                 best_error = errors[min_err_idx]
                 best_W = self.decode(self.population[min_err_idx])
             
-            # In tiến trình
+            # In log mỗi 50 gen
             if gen % 50 == 0:
-                print(f"Gen {gen}: Best Error = {best_error:.5f}")
+                print(f"Standard GA Gen {gen}: Best Error = {best_error:.5f}")
             
-            # Tạo thế hệ mới
             new_pop = []
-            # Giữ lại cá thể tốt nhất (Elitism)
-            new_pop.append(self.population[min_err_idx])
+            new_pop.append(self.population[min_err_idx]) # Elitism
             
             while len(new_pop) < self.pop_size:
                 p1, p2 = self.select_parents(scores)
