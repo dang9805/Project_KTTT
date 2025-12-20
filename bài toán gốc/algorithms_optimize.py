@@ -188,3 +188,109 @@ def opt_phi_H(rho, H, w_c, w_s):
     phi_opt = phi[ind_opt]
     
     return phi_opt
+
+# ------------------GA-----------------------
+
+class GeneticAlgorithm:
+    def __init__(self, M, pop_size=100, mutation_rate=0.1, n_generations=500, fitness_func=None):
+        self.M = M
+        self.pop_size = pop_size
+        self.mutation_rate = mutation_rate
+        self.n_generations = n_generations
+        self.fitness_func = fitness_func
+        self.population = []
+        
+    def initialize_population(self, W0=None):
+        # Mỗi cá thể có 2*M gen (M thực + M ảo)
+        self.population = np.random.uniform(-1, 1, (self.pop_size, 2 * self.M))
+        
+        # Chiến thuật Hybrid: Đưa W0 (Capon) vào quần thể nếu có
+        if W0 is not None:
+            # Chuyển W0 phức thành vector thực
+            W0_encoded = np.concatenate([np.real(W0).flatten(), np.imag(W0).flatten()])
+            
+            # Cá thể đầu tiên là W0 chuẩn
+            self.population[0] = W0_encoded
+            
+            # 20 cá thể tiếp theo là W0 + nhiễu nhẹ (để khám phá quanh W0)
+            for i in range(1, 21):
+                noise = np.random.normal(0, 0.1, 2 * self.M)
+                self.population[i] = W0_encoded + noise
+
+    def decode(self, chromosome):
+        """Chuyển vector thực 2M thành vector phức M"""
+        w_real = chromosome[:self.M]
+        w_imag = chromosome[self.M:]
+        return (w_real + 1j * w_imag).reshape(self.M, 1)
+
+    def calculate_fitness(self, Aq, PdM, alpha_idx):
+        scores = []
+        errors = []
+        for ind in self.population:
+            W = self.decode(ind)
+            
+            # Tính Pattern thực tế
+            P_actual = np.abs(W.conj().T @ Aq).flatten()
+            
+            # Tính lỗi tại các điểm alpha (giống ILS)
+            # Dùng L2 Norm (Euclidean distance) cho sai số
+            error = np.linalg.norm(P_actual[alpha_idx] - PdM[alpha_idx])
+            
+            errors.append(error)
+            # Fitness càng cao khi lỗi càng thấp
+            scores.append(1.0 / (error + 1e-9))
+            
+        return np.array(scores), np.array(errors)
+
+    def select_parents(self, fitness_scores):
+        """Roulette Wheel Selection"""
+        probs = fitness_scores / np.sum(fitness_scores)
+        indices = np.random.choice(self.pop_size, size=2, p=probs)
+        return self.population[indices[0]], self.population[indices[1]]
+
+    def crossover(self, p1, p2):
+        """Arithmetic Crossover"""
+        beta = np.random.rand()
+        child = beta * p1 + (1 - beta) * p2
+        return child
+
+    def mutation(self, child):
+        """Gaussian Mutation"""
+        if np.random.rand() < self.mutation_rate:
+            noise = np.random.normal(0, 0.1, size=child.shape)
+            child += noise
+        return child
+
+    def run(self, Aq, PdM, alpha_idx, initial_W0=None):
+        self.initialize_population(initial_W0)
+        
+        best_W = None
+        best_error = float('inf')
+        
+        for gen in range(self.n_generations):
+            scores, errors = self.calculate_fitness(Aq, PdM, alpha_idx)
+            
+            # Lưu lại cá thể tốt nhất
+            min_err_idx = np.argmin(errors)
+            if errors[min_err_idx] < best_error:
+                best_error = errors[min_err_idx]
+                best_W = self.decode(self.population[min_err_idx])
+            
+            # In tiến trình
+            if gen % 50 == 0:
+                print(f"Gen {gen}: Best Error = {best_error:.5f}")
+            
+            # Tạo thế hệ mới
+            new_pop = []
+            # Giữ lại cá thể tốt nhất (Elitism)
+            new_pop.append(self.population[min_err_idx])
+            
+            while len(new_pop) < self.pop_size:
+                p1, p2 = self.select_parents(scores)
+                child = self.crossover(p1, p2)
+                child = self.mutation(child)
+                new_pop.append(child)
+            
+            self.population = np.array(new_pop)
+            
+        return best_W

@@ -40,7 +40,19 @@ def main():
     ]))
     
     # Chạy thuật toán ILS
-    W_ref[:, 0] = two_step_ILS(50, alpha_indices, Aq, W0, PM, PdM)
+    # W_ref[:, 0] = two_step_ILS(50, alpha_indices, Aq, W0, PM, PdM)
+
+    # 1. Khởi tạo đối tượng GA
+    # Bạn có thể tăng n_generations lên 1000 nếu muốn kết quả tốt hơn
+    ga_solver = GeneticAlgorithm(M=M, pop_size=200, mutation_rate=0.1, n_generations=500)
+    
+    # 2. Chạy thuật toán
+    # Truyền W0 vào để GA học nhanh hơn (khởi tạo lai)
+    W_ga_result = ga_solver.run(Aq, PdM, alpha_indices, W0)
+    
+    # 3. Gán kết quả vào biến W_ref để vẽ đồ thị
+    # Hàm decode của GA trả về (M, 1), ta gán vào cột 0 của W_ref
+    W_ref[:, 0] = W_ga_result.flatten()
     
     # --- PHẦN VẼ BIỂU ĐỒ (PLOTTING) ---
     
